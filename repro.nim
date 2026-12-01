@@ -40,16 +40,21 @@
 ## ``src`` is added to ``extraInputs`` so the whole backend tree is a
 ## declared input of the compile.
 ##
-## Each BUILD edge also reproduces the repo's DEFAULT matrix point —
-## ``just test`` → ``test-orc`` → ``_matrix orc release on`` →
-## ``nim c … --mm:orc -d:release --threads:on``: ``--mm:orc`` via ``mm:``,
-## ``-d:release`` via ``defines:``, and ``--threads:on`` via the
-## wrapper's default ``threadsOn``. The ``--skipParentCfg`` /
-## ``--skipUserCfg`` / ``--styleCheck`` switches from ``nim-flags`` are
-## hermeticity/style toggles that don't change the produced binary and
-## aren't part of the typed ``nim c`` surface, so they're omitted — the
-## engine compile is already hermetic (no parent/user cfg is read from the
-## engine's work root) and the corpus compiles + runs identically.
+## **The test matrix point.** ``just test`` runs ``test-orc``: every test file
+## under ``--mm:orc --threads:on`` in three compile modes, ``-d:release``,
+## ``-d:debug`` and ``-d:danger``. The graph reproduces all three: each test
+## file gets one BUILD + EXECUTE pair per mode (``testProfiles`` below), with
+## its own binary (``build/test-bin/<stem>`` for release, ``<stem>_debug`` and
+## ``<stem>_danger`` for the other two), its own action ids and therefore its
+## own nimcache. ``--mm:orc`` comes from ``mm:``, the mode from ``defines:``
+## and ``--threads:on`` from the wrapper's default ``threadsOn``.
+##
+## The Justfile's ``nim-flags`` also pass ``--skipParentCfg --skipUserCfg
+## --styleCheck:usages --styleCheck:error``. The engine compile reads the
+## repository-root ``config.nims`` (it does not pass ``--skipParentCfg``), and
+## that file turns the same style gate on for every compile in the checkout,
+## so a style violation fails these BUILD edges as it fails the Justfile's
+## ``nim c``. The hermeticity switches change nothing in the produced binary.
 ##
 ## **Linking.** The nimble file adds ``passL: "-lutil"`` under
 ## ``when defined(linux)`` (glibc splits ``openpty``/``forkpty`` into
@@ -75,6 +80,10 @@
 ##     Runs to exit 0 on Linux/macOS.
 ##   * ``test_api_invariants`` — pure-API ``unittest`` with no OS gate; runs
 ##     everywhere ``nim_pty`` compiles. Runs on this host.
+##   * ``test_pty_inherited_fds`` — POSIX backend (descriptor inheritance
+##     across the hand-rolled ``fork``+``execve``); in the POSIX list.
+##   * ``test_nimcache_is_worktree_local`` — no OS gate; runs ``nim dump``
+##     against this checkout to check the ``config.nims`` nimcache layout.
 ##   * ``smoke.nim`` — a runnable ``main()`` (``import nim_pty``, spawn
 ##     ``echo``, read, wait). Its own header says "not part of the official
 ##     suite"; the repo's ``Justfile`` never lists it in ``tests`` and never
@@ -140,6 +149,8 @@ const posixBackendTestSpecs: seq[PtyTestSpec] = @[
     binary: "build/test-bin/test_no_leaks"),
   PtyTestSpec(source: "tests/test_utf8_split.nim",
     binary: "build/test-bin/test_utf8_split"),
+  PtyTestSpec(source: "tests/test_pty_inherited_fds.nim",
+    binary: "build/test-bin/test_pty_inherited_fds"),
 ]
 
 const windowsStubCompileSpecs: seq[PtyTestSpec] = @[
@@ -163,7 +174,28 @@ const portableTestSpecs: seq[PtyTestSpec] = @[
     binary: "build/test-bin/test_pty_cross_platform"),
   PtyTestSpec(source: "tests/test_api_invariants.nim",
     binary: "build/test-bin/test_api_invariants"),
+  # Runs ``nim dump`` against this checkout to check that every compile keeps
+  # its nimcache inside the checkout (``config.nims``); its execute edge
+  # declares the files that probe reads and the ``nim`` it runs.
+  PtyTestSpec(source: "tests/test_nimcache_is_worktree_local.nim",
+    binary: "build/test-bin/test_nimcache_is_worktree_local"),
 ]
+
+type
+  PtyTestProfile = object
+    ## One compile mode of the Justfile's ``test-orc`` (``_matrix orc <mode>
+    ## on``). ``suffix`` keeps each mode's binary, action ids and nimcache
+    ## apart; release keeps the historical unsuffixed names.
+    define: string
+    suffix: string
+
+const testProfiles: seq[PtyTestProfile] = @[
+  PtyTestProfile(define: "release", suffix: ""),
+  PtyTestProfile(define: "debug", suffix: "_debug"),
+  PtyTestProfile(define: "danger", suffix: "_danger"),
+]
+
+const nimcacheProbeSource = "tests/test_nimcache_is_worktree_local.nim"
 
 package nim_pty:
   devEnv:
@@ -184,7 +216,8 @@ package nim_pty:
       "clang >=12"
     else:
       "gcc >=12"
-    # The `just` cross-checks run inside this environment on every leg. On
+    # The Justfile's direct recipes (``test-orc`` and the rest of the matrix)
+    # run inside this environment on every leg. On
     # Linux and macOS the flake dev shell already supplies both tools; on
     # Windows nothing else does, so they are declared here (as
     # nim-stackable-hooks does). `sh` supplies the bash the Justfile's
@@ -236,9 +269,10 @@ package nim_pty:
     let ptyPool = buildPool("nim_pty.pty-serial", 1'u32)
     discard ptyPool
 
-    proc emitTestPair(source, binary: string;
+    proc emitTestPair(source, baseBinary: string; profile: PtyTestProfile;
                       buildActions, executeActions: var seq[BuildActionDef];
                       execute = true) =
+      let binary = baseBinary & profile.suffix
       var lastSlash = -1
       for i in 0 ..< binary.len:
         if binary[i] == '/' or binary[i] == '\\':
@@ -249,11 +283,13 @@ package nim_pty:
       let edge = buildNimUnittest.build(
         source = source,
         binary = binary,
-        defines = @["release"],
+        defines = @[profile.define],
         paths = @["src"],
         mm = "orc",
         extraPassL = linuxPassL,
-        extraInputs = @["src"],
+        # ``config.nims`` carries the style gate and the nimcache layout, so
+        # it is an input of every compile.
+        extraInputs = @["src", "config.nims"],
         actionId = "nim_pty.test_build." & stem)
       # Retain the genuine declared native C backend in every compile scope.
       when defined(macosx):
@@ -263,26 +299,38 @@ package nim_pty:
       buildActions.add(edge.action)
       if not execute:
         return
+      # The nimcache probe runs ``nim dump`` on this checkout's modules, which
+      # reads the sources, ``config.nims`` and the nimble file.
+      let runtimeInputs =
+        if source == nimcacheProbeSource:
+          @["src", "tests", "config.nims", "nim_pty.nimble"]
+        else: newSeq[string]()
       # ``registerImplicitName = false`` because the BUILD edge already owns
       # the binary basename as the implicit target name; the explicit
       # ``actionId`` is the execute edge's selector (two-edge shape).
       let executeEdge = edge.testBinary.run(
         actionId = "nim_pty.test_execute." & stem,
         pool = "nim_pty.pty-serial",
-        registerImplicitName = false)
+        registerImplicitName = false,
+        extraInputs = runtimeInputs)
+      if source == nimcacheProbeSource:
+        appendRegisteredActionToolIdentityRefs(executeEdge.id, ["nim"])
       executeActions.add(executeEdge)
 
-    for spec in portableTestSpecs:
-      emitTestPair(spec.source, spec.binary,
-        testBuildActions, testExecuteActions)
-    when defined(windows):
-      for spec in windowsStubCompileSpecs:
-        emitTestPair(spec.source, spec.binary,
-          testBuildActions, testExecuteActions, execute = false)
-    else:
-      for spec in posixBackendTestSpecs:
-        emitTestPair(spec.source, spec.binary,
+    for profile in testProfiles:
+      for spec in portableTestSpecs:
+        emitTestPair(spec.source, spec.binary, profile,
           testBuildActions, testExecuteActions)
+      when not defined(windows):
+        for spec in posixBackendTestSpecs:
+          emitTestPair(spec.source, spec.binary, profile,
+            testBuildActions, testExecuteActions)
+
+    when defined(windows):
+      # ``just build`` on Windows compiles these in release only.
+      for spec in windowsStubCompileSpecs:
+        emitTestPair(spec.source, spec.binary, testProfiles[0],
+          testBuildActions, testExecuteActions, execute = false)
 
     discard collect("test", testExecuteActions)
     discard collect("test-builds", testBuildActions)

@@ -21,3 +21,8 @@ tests/test_*
 
 # Repro development environment cache
 .repro/
+
+# Outputs the repro graph declares (repro.nim): the test binaries, one per
+# test file and compile mode, and the nimcache each compile owns.
+/build/test-bin/
+/build/nimcache/

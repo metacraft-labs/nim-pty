@@ -3,8 +3,9 @@ name: CI (reprobuild)
 # Re-plays the project's deterministic dev env through reprobuild on all
 # five target legs. This workflow is deliberately thin: the shared
 # `setup-dev-env` action materialises the environment `repro.nim`
-# declares, and the job then runs `repro build` / `repro test` plus the
-# legacy `just` cross-checks inside it. Tools the build needs belong in
+# declares, and the job then runs `repro build` / `repro test` inside it.
+# `just build` / `just test` are those same two commands, so there is no
+# separate `just` cross-check. Tools the build needs belong in
 # `repro.nim`, never here -- see
 # metacraft-dev-guidelines/policies/ci-shared-dev-env.md §1, §2 and §5,
 # and repo-requirements.md §5 for the five-leg requirement.
@@ -81,12 +82,6 @@ jobs:
 
       - name: repro test
         run: dev-exec repro test
-
-      - name: just build (cross-check)
-        run: dev-exec just build
-
-      - name: just test (cross-check)
-        run: dev-exec just test
 
       # Per-action stdio captures and the failure report. Hidden files must be
       # included explicitly: actions/upload-artifact@v4 skips any path whose

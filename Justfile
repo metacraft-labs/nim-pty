@@ -2,10 +2,12 @@
 ##
 ## Recipe taxonomy:
 ##   * Top-level aggregates: `build`, `test`, `lint`, `format` / `fmt`.
-##   * `test` runs the *default* matrix point (orc + release + threads:on)
-##     for fast iteration. The full charter matrix lives under `test-all`
-##     and the per-axis recipes (`test-arc`, `test-asan`, etc.) — those are
-##     what CI invokes per matrix cell.
+##   * `build` and `test` are `repro build` and `repro test`: the graph in
+##     `repro.nim` compiles and runs every test file in the three `test-orc`
+##     modes (orc + threads:on with -d:release, -d:debug, -d:danger). The
+##     full charter matrix lives under `test-all` and the per-axis recipes
+##     (`test-orc`, `test-arc`, `test-asan`, etc.), which call `nim`
+##     directly — those are what CI invokes per matrix cell.
 ##   * Hermetic flags (`--skipParentCfg --skipUserCfg`) are baked into
 ##     `nim-flags` so every invocation gets the same isolation.
 ##   * `--skipParentCfg` also switches off the repo-root `config.nims`, which
@@ -32,7 +34,8 @@ nim-flags := "--skipParentCfg --skipUserCfg --styleCheck:usages --styleCheck:err
 # in the bash recipes that the Windows CI lane runs.)
 nimcache := ".nimcache"
 
-# The ordered list of test files. Adding a new test_*.nim here gates it on CI.
+# The ordered list of test files the direct `nim` recipes below run. A new
+# test_*.nim goes here AND in `repro.nim`, which is what `just test` runs.
 # The first five drive the real POSIX backend. On Windows the backend is the
 # documented ConPTY stub (L1), so there they are not run; the three that use
 # only the public surface are compiled by `build` (the stub's compile-only
@@ -45,18 +48,19 @@ build-tests := if os() == "windows" { tests + " " + windows-stub-compile-tests }
 
 # --- Default targets (per repo-requirements.md) ---
 
-# Build: compile every test file as a sanity check (no run).
+# Build: the repro graph. This library has no product binary, so a bare
+# `repro build` builds what its graph declares outside the `test` collection:
+# every test binary, in each of the three `test-orc` modes (release, debug,
+# danger). The graph is `repro.nim`.
 build:
-    @mkdir -p test-logs
-    @for t in {{build-tests}}; do \
-      echo "Building $t"; \
-      nim c {{nim-flags}} {{src-paths}} --mm:orc -d:release --threads:on \
-          --nimcache:{{nimcache}}/$(dirname $t)/$(basename $t .nim)_r \
-          -o:test-logs/$(basename $t .nim) $t 2>&1 | tee -a test-logs/build.log; \
-    done
+    repro build
 
-# Test: run the default matrix point (orc + release + threads:on).
-test: test-orc
+# Test: the repro graph's `test` collection, which compiles and runs every
+# test file in the three modes `test-orc` covers (orc + threads:on with
+# -d:release, -d:debug and -d:danger), under the same style gate (config.nims).
+# `test-orc` and the other matrix recipes below still call `nim` directly.
+test:
+    repro test
 
 # Lint: nim check + nixfmt --check.
 lint: lint-nim lint-nix
