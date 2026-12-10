@@ -51,6 +51,8 @@ src/
 tests/
   test_pty_spawn_echo.nim    # L1 spec test
   test_pty_signals.nim       # L1 spec test (sendSignal)
+  test_pty_no_child_signals.nim # no kill/waitpid by pid <= 0 without a child
+  pid_call_recorder.nim      # kill/waitpid interposer for the test above
   test_pty_window_size.nim   # L1 spec test (TIOCSWINSZ + SIGWINCH)
   test_no_leaks.nim          # charter leak-budget suite
   test_utf8_split.nim        # L1 spec test (UTF-8 byte integrity)
