@@ -75,3 +75,48 @@ suite "L1: window size round trip":
         terminate(sess)
       finally:
         close(sess)
+
+  test "spawnPty without options opens an 80x24 window":
+    let bin = requireBin("stty")
+    var sess = spawnPty(bin, ["size"], inheritedEnv())
+    let output = readAllAvailable(sess, initDuration(seconds = 5))
+    check waitExitCode(sess) == 0
+    check output.strip() == "24 80"
+
+  test "getWindowSize reads back what setWindowSize set, on both ends":
+    var (m, s) = openPty()
+    setWindowSize(m, 132, 43)
+    check getWindowSize(m) == (cols: 132, rows: 43)
+    check getWindowSize(s) == (cols: 132, rows: 43)
+
+  test "a session reports its spawn geometry and every resize":
+    let bin = requireBin("sleep")
+    var sess = spawnPty(bin, ["5"], inheritedEnv(),
+      SpawnOptions(cols: 100, rows: 40))
+    try:
+      check getWindowSize(sess) == (cols: 100, rows: 40)
+      setWindowSize(sess, 120, 30)
+      check getWindowSize(sess) == (cols: 120, rows: 30)
+    finally:
+      terminate(sess)
+
+  test "dimensions from 0 to 65535 are accepted, others raise PtyError":
+    # The kernel's winsize fields are 16-bit.
+    var (m, s) = openPty()
+    for (cols, rows) in [(0, 0), (65535, 65535), (0, 65535), (65535, 0)]:
+      setWindowSize(m, cols, rows)
+      check getWindowSize(m) == (cols: cols, rows: rows)
+    setWindowSize(m, 80, 24)
+    for (cols, rows) in [(-1, 24), (80, -1), (65536, 24), (80, 65536)]:
+      expect PtyError:
+        setWindowSize(m, cols, rows)
+    # A rejected size leaves the window as it was.
+    check getWindowSize(m) == (cols: 80, rows: 24)
+
+  test "window-size calls on a closed handle raise PtyError":
+    var (m, s) = openPty()
+    close(m)
+    expect PtyError:
+      setWindowSize(m, 80, 24)
+    expect PtyError:
+      discard getWindowSize(m)
