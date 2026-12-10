@@ -567,6 +567,17 @@ proc write*(s: var PtySession; data: openArray[byte]) =
     raise newException(PtyError, "session master is closed")
   var written = 0
   while written < data.len:
+    when defined(linux):
+      # Linux's write(2) on the master does not fail once the child has
+      # closed its end: the bytes are queued for a slave nobody will read.
+      # poll(2) reports that hang-up as POLLHUP (the state in which `read`
+      # sees EIO) without consuming pending output, so raise the EIO
+      # documented above from it. macOS fails the write(2) itself.
+      var pfd = TPollfd(fd: s.master.fd, events: POLLOUT)
+      if poll(addr pfd, Tnfds(1), cint(0)) == 1 and
+          (pfd.revents and POLLHUP) != 0:
+        errno = EIO
+        raiseOSError("write")
     # cast: reinterpret the openArray's base address as an indexable byte
     # buffer so we can offset by `written` for the partial-write retry path.
     # The libc `write(2)` FFI takes a raw `pointer`, and openArray itself

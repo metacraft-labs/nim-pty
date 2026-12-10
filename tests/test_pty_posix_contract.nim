@@ -11,7 +11,8 @@
 ##     elapses with no data; a zero timeout polls, and a positive one waits
 ##     its whole length (whole seconds and the sub-second remainder) for late
 ##     output. An empty buffer reads nothing.
-##   * `write` raises `PtyError` when write(2) fails.
+##   * `write` raises `PtyError` once the child has closed its end of the pty,
+##     and when write(2) fails.
 ##
 ## Real ptys and real children (`sh`, `env`, `pwd`, `printf`, `sleep`), no
 ## mocks. POSIX only: it inspects descriptor flags through std/posix.
@@ -169,3 +170,15 @@ suite "PtySession I/O":
     let payload = newSeq[byte](1 shl 20)
     expect PtyError:
       write(sess, payload)
+
+  test "write raises PtyError once the child has closed its end":
+    # The child has exited and `read` has reported EOF: its end of the pty
+    # is closed. Linux still lets write(2) on the master succeed then (the
+    # bytes go to an input queue nobody reads), so `write` must notice the
+    # hang-up itself rather than succeed silently.
+    var sess = spawnDefault(requireBin("true"), [])
+    let (_, sawEof) = drainToEof(sess, initDuration(seconds = 5))
+    require sawEof
+    check waitExitCode(sess) == 0
+    expect PtyError:
+      write(sess, cast[seq[byte]]("too late\n"))
