@@ -27,6 +27,30 @@ proc exerciseSession(s: var PtySession) =
   discard waitExitCode(s)
   close(s)
 
+template alone(sessionPid: Pid; label: string; body: untyped) =
+  ## Runs `body` on a fresh session without a child (`sess`) and checks it
+  ## made no kill or waitpid call by pid <= 0. A template, so `check` runs
+  ## inside the calling test.
+  block:
+    var sess {.inject.} = PtySession(pid: sessionPid, state: esRunning)
+    resetPidCalls()
+    body
+    let bad = nonPositivePidCalls()
+    checkpoint label & " (pid " & $sessionPid &
+      "): kill/waitpid calls with pid <= 0: " & $bad
+    check bad.len == 0
+
+template checkEachCallAlone(sessionPid: Pid) =
+  ## Every public call that signals or reaps, each on its own fresh session.
+  ## In `exerciseSession` the first reaping call marks the session reaped,
+  ## which would hide a kill or waitpid by pid <= 0 in any call after it.
+  alone(sessionPid, "sendSignal"): sendSignal(sess, SIGTERM)
+  alone(sessionPid, "terminate"): terminate(sess)
+  alone(sessionPid, "isAlive"): discard isAlive(sess)
+  alone(sessionPid, "exitCode"): discard exitCode(sess)
+  alone(sessionPid, "waitExitCode"): discard waitExitCode(sess)
+  alone(sessionPid, "close"): close(sess)
+
 suite "a session without a child signals and reaps nothing":
 
   test "the recorder sees the backend's kill and waitpid (positive control)":
@@ -61,3 +85,7 @@ suite "a session without a child signals and reaps nothing":
     checkpoint "kill/waitpid calls with pid <= 0: " & $bad
     check bad.len == 0
     check not isAlive(sess)
+
+  test "each signalling or reaping call on its own session without a child":
+    checkEachCallAlone(Pid(0))
+    checkEachCallAlone(Pid(-1))
