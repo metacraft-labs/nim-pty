@@ -4,8 +4,13 @@
 ## propagate through to the recorded exit code. Per POSIX convention,
 ## a child terminated by signal `N` reports an exit code that we encode
 ## as `-N` in `PtySession.code` (matching the spec in posix.nim).
+##
+## It also pins the rest of the child-lifecycle surface: `terminate`'s
+## SIGTERM-then-SIGKILL escalation, `isAlive` / `exitCode` / `waitExitCode`
+## each reaping on their own, and `close` hanging up and reaping a running
+## child.
 
-import std/[options, posix, strutils, times, unittest]
+import std/[monotimes, options, posix, strutils, times, unittest]
 import nim_pty
 import test_helpers
 
@@ -68,3 +73,79 @@ suite "L1: signal delivery":
     sendSignal(sess, SIGTERM)
     discard waitExitCode(sess)
     check (not isAlive(sess))
+
+  test "waitExitCode blocks until the child exits and reports its status":
+    let shellBin = requireBin("sh")
+    var sess = spawnPty(shellBin, ["-c", "sleep 0.1; exit 4"], inheritedEnv(),
+      SpawnOptions(cols: 80, rows: 24))
+    check waitExitCode(sess) == 4
+
+  test "terminate() stops a cooperative child with SIGTERM":
+    let bin = requireBin("sleep")
+    var sess = spawnPty(bin, ["30"], inheritedEnv(),
+      SpawnOptions(cols: 80, rows: 24))
+    terminate(sess)
+    check sess.exitCode() == some(-int(SIGTERM))
+
+  test "terminate() lets a child's SIGTERM handler finish":
+    # The handler exits 5 within microseconds of SIGTERM (the loop runs a
+    # builtin, so the shell checks for traps continuously), far inside the
+    # ~250 ms grace period `terminate` gives before SIGKILL.
+    let shellBin = requireBin("sh")
+    const ready = "NIM_PTY_TERM_TRAPPED_READY"
+    var sess = spawnPty(shellBin,
+      ["-c", "trap 'exit 5' TERM; printf '" & ready &
+          "\n'; while :; do :; done"],
+      inheritedEnv(), SpawnOptions(cols: 80, rows: 24))
+    defer: terminate(sess)
+    require readUntil(sess, ready, initDuration(seconds = 5)).contains(ready)
+    terminate(sess)
+    check sess.exitCode() == some(5)
+
+  test "isAlive alone notices that the child has exited":
+    let bin = requireBin("true")
+    var sess = spawnPty(bin, [], inheritedEnv(),
+      SpawnOptions(cols: 80, rows: 24))
+    let deadline = getMonoTime() + initDuration(seconds = 5)
+    while isAlive(sess) and getMonoTime() < deadline:
+      var ts = Timespec(tv_sec: posix.Time(0), tv_nsec: 10_000_000)
+      discard nanosleep(ts, ts)
+    check (not isAlive(sess))
+    check sess.exitCode() == some(0)
+
+  test "exitCode alone reports the child's exit status once it exits":
+    let shellBin = requireBin("sh")
+    var sess = spawnPty(shellBin, ["-c", "exit 3"], inheritedEnv(),
+      SpawnOptions(cols: 80, rows: 24))
+    let deadline = getMonoTime() + initDuration(seconds = 5)
+    var code = sess.exitCode()
+    while code.isNone and getMonoTime() < deadline:
+      var ts = Timespec(tv_sec: posix.Time(0), tv_nsec: 10_000_000)
+      discard nanosleep(ts, ts)
+      code = sess.exitCode()
+    check code == some(3)
+
+  test "sendSignal raises PtyError for an invalid signal number":
+    let bin = requireBin("sleep")
+    var sess = spawnPty(bin, ["30"], inheritedEnv(),
+      SpawnOptions(cols: 80, rows: 24))
+    defer: terminate(sess)
+    expect PtyError:
+      sendSignal(sess, cint(9999))
+    check isAlive(sess)
+
+  test "close() hangs up a running child, reaps it and closes the master":
+    let bin = requireBin("sleep")
+    var sess = spawnPty(bin, ["30"], inheritedEnv(),
+      SpawnOptions(cols: 80, rows: 24))
+    let pid = sess.pid
+    let fd = fileDescriptor(sess)
+    check fd == sess.master.fd
+    check fd > 2
+    close(sess)
+    # Reaped: the PID no longer names any process, not even a zombie.
+    check kill(pid, 0) == -1
+    check errno == ESRCH
+    check fcntl(fd, F_GETFD) == -1
+    check (not isOpen(sess.master))
+    check sess.exitCode() == some(-int(SIGHUP))
