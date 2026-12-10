@@ -291,9 +291,23 @@ type
 
 proc `=copy`*(dest: var PtySession; src: PtySession) {.error.}
 
+proc hasChild(s: PtySession): bool {.inline.} =
+  ## True while the session owns a child that has not been reaped.
+  ##
+  ## A default-initialised PtySession has pid==0, state==esRunning, and no
+  ## child. pid <= 0 never names one child: kill(2) with pid 0 signals the
+  ## caller's whole process group and pid -1 every process the caller may
+  ## signal; waitpid(2) with pid 0 or -1 reaps any child of the caller. Every
+  ## call that signals or reaps therefore checks this first.
+  s.state == esRunning and s.pid > 0
+
 proc reapNonblocking(s: var PtySession) =
   ## Try waitpid(WNOHANG); if the child has exited, capture its status.
   if s.state != esRunning:
+    return
+  if not hasChild(s):
+    # No child was ever started: there is nothing to wait for.
+    s.state = esReaped
     return
   var status: cint
   let r = waitpid(s.pid, status, WNOHANG)
@@ -317,6 +331,10 @@ proc reapNonblocking(s: var PtySession) =
 
 proc reapBlocking(s: var PtySession) =
   if s.state != esRunning:
+    return
+  if not hasChild(s):
+    # No child was ever started: there is nothing to wait for.
+    s.state = esReaped
     return
   var status: cint
   while true:
@@ -351,10 +369,10 @@ template ptySessionDestroyBody(s: untyped) =
   ##   4. Close the master FD.
   ##
   ## Defensive check: a default-initialised PtySession has pid==0,
-  ## state==esRunning. Treat pid <= 0 as "no child" to avoid sending signals
-  ## to ourselves or the whole process group when destructing a zero-init
-  ## slot.
-  if s.state == esRunning and s.pid > 0:
+  ## state==esRunning. Treat pid <= 0 as "no child" (`hasChild`) to avoid
+  ## sending signals to ourselves or the whole process group when destructing
+  ## a zero-init slot.
+  if hasChild(s):
     # Send SIGHUP first.
     discard kill(s.pid, SIGHUP)
     var status: cint
@@ -583,8 +601,9 @@ proc write*(s: var PtySession; data: openArray[byte]) =
 
 proc sendSignal*(s: var PtySession; sig: cint) =
   ## Send a POSIX signal to the child process. No-op if the child has
-  ## already been reaped.
-  if s.state != esRunning:
+  ## already been reaped, or if the session never started one (for example a
+  ## default-initialised session, whose pid is 0).
+  if not hasChild(s):
     return
   if kill(s.pid, sig) == -1:
     let e = osLastError()
@@ -596,8 +615,9 @@ proc sendSignal*(s: var PtySession; sig: cint) =
 
 proc terminate*(s: var PtySession) =
   ## Cross-platform "make it stop". On POSIX we send SIGTERM, then SIGKILL
-  ## if the child doesn't exit within ~250ms.
-  if s.state != esRunning:
+  ## if the child doesn't exit within ~250ms. No-op if the child has already
+  ## been reaped, or if the session never started one.
+  if not hasChild(s):
     return
   discard kill(s.pid, SIGTERM)
   var waited = 0
@@ -638,7 +658,7 @@ proc fileDescriptor*(s: PtySession): cint {.inline.} =
 
 proc close*(s: var PtySession) =
   ## Reap the child if necessary and close the master FD. Idempotent.
-  if s.state == esRunning and s.pid > 0:
+  if hasChild(s):
     discard kill(s.pid, SIGHUP)
     reapBlocking(s)
   if not s.master.closed and s.master.fd > 2:
