@@ -82,6 +82,9 @@
 ##     everywhere ``nim_pty`` compiles. Runs on this host.
 ##   * ``test_pty_inherited_fds`` — POSIX backend (descriptor inheritance
 ##     across the hand-rolled ``fork``+``execve``); in the POSIX list.
+##   * ``test_pty_posix_contract`` — POSIX backend (``openPty`` descriptor
+##     flags, the child's terminal wiring, ``read``/``write`` semantics;
+##     imports ``std/posix``); in the POSIX list.
 ##   * ``test_nimcache_is_worktree_local`` — no OS gate; runs ``nim dump``
 ##     against this checkout to check the ``config.nims`` nimcache layout.
 ##   * ``smoke.nim`` — a runnable ``main()`` (``import nim_pty``, spawn
@@ -151,6 +154,8 @@ const posixBackendTestSpecs: seq[PtyTestSpec] = @[
     binary: "build/test-bin/test_utf8_split"),
   PtyTestSpec(source: "tests/test_pty_inherited_fds.nim",
     binary: "build/test-bin/test_pty_inherited_fds"),
+  PtyTestSpec(source: "tests/test_pty_posix_contract.nim",
+    binary: "build/test-bin/test_pty_posix_contract"),
 ]
 
 const windowsStubCompileSpecs: seq[PtyTestSpec] = @[
