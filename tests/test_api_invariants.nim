@@ -3,7 +3,9 @@
 ##
 ##   * `=copy` on `PtyHandle` and `PtySession` must be a compile-time error.
 ##   * Default-initialised handles must NOT close stdio when destroyed or
-##     closed, and a default-initialised session signals no one.
+##     closed. (That destroying a session without a child signals no one is
+##     checked in test_pty_no_child_signals.nim, against the kill/waitpid
+##     recorder.)
 ##   * close() is idempotent.
 ##   * Destroying a session reaps its child (escalating to SIGKILL for one
 ##     that ignores SIGHUP) and closes its master.
@@ -91,14 +93,6 @@ suite "L1: API invariants":
       close(h)
       check (not isOpen(h))
       check fcntl(0, F_GETFD) != -1
-
-    test "a default-initialised PtySession destroys without signalling":
-      # pid 0 means "no child". Signalling it would signal this test's
-      # whole process group, which would end the run right here.
-      block:
-        var s: PtySession
-        check s.pid == 0
-      check true
 
     test "destroying a session reaps its child and closes its master":
       var pid: Pid

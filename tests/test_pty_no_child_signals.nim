@@ -89,3 +89,17 @@ suite "a session without a child signals and reaps nothing":
   test "each signalling or reaping call on its own session without a child":
     checkEachCallAlone(Pid(0))
     checkEachCallAlone(Pid(-1))
+
+  test "destroying a session without a child signals and reaps nothing":
+    # The destructor runs when its block ends, after any check inside the
+    # block, so the recorder is read after both blocks.
+    resetPidCalls()
+    block:
+      var sess: PtySession
+      check sess.pid == Pid(0)
+    block:
+      var sess = PtySession(pid: Pid(-1), state: esRunning)
+      check sess.pid == Pid(-1)
+    let bad = nonPositivePidCalls()
+    checkpoint "kill/waitpid calls with pid <= 0: " & $bad
+    check bad.len == 0
