@@ -10,9 +10,18 @@
 ## each reaping on their own, and `close` hanging up and reaping a running
 ## child.
 
-import std/[monotimes, options, posix, strutils, times, unittest]
+import std/[options, posix, strutils, times, unittest]
 import nim_pty
 import test_helpers
+
+var pPid {.importc: "P_PID", header: "<sys/wait.h>".}: cint
+
+proc waitForExitWithoutReaping(pid: Pid) =
+  ## Block until the child has exited but leave it unreaped (WNOWAIT), so
+  ## the session's own calls are still the ones that must reap it.
+  var info: SigInfo
+  while waitid(pPid, Id(pid), info, WEXITED or WNOWAIT) == -1:
+    doAssert errno == EINTR, "waitid failed: errno=" & $errno
 
 suite "L1: signal delivery":
 
@@ -76,7 +85,7 @@ suite "L1: signal delivery":
 
   test "waitExitCode blocks until the child exits and reports its status":
     let shellBin = requireBin("sh")
-    var sess = spawnPty(shellBin, ["-c", "sleep 0.1; exit 4"], inheritedEnv(),
+    var sess = spawnPty(shellBin, ["-c", "exit 4"], inheritedEnv(),
       SpawnOptions(cols: 80, rows: 24))
     check waitExitCode(sess) == 4
 
@@ -106,10 +115,7 @@ suite "L1: signal delivery":
     let bin = requireBin("true")
     var sess = spawnPty(bin, [], inheritedEnv(),
       SpawnOptions(cols: 80, rows: 24))
-    let deadline = getMonoTime() + initDuration(seconds = 5)
-    while isAlive(sess) and getMonoTime() < deadline:
-      var ts = Timespec(tv_sec: posix.Time(0), tv_nsec: 10_000_000)
-      discard nanosleep(ts, ts)
+    waitForExitWithoutReaping(sess.pid)
     check (not isAlive(sess))
     check sess.exitCode() == some(0)
 
@@ -117,13 +123,8 @@ suite "L1: signal delivery":
     let shellBin = requireBin("sh")
     var sess = spawnPty(shellBin, ["-c", "exit 3"], inheritedEnv(),
       SpawnOptions(cols: 80, rows: 24))
-    let deadline = getMonoTime() + initDuration(seconds = 5)
-    var code = sess.exitCode()
-    while code.isNone and getMonoTime() < deadline:
-      var ts = Timespec(tv_sec: posix.Time(0), tv_nsec: 10_000_000)
-      discard nanosleep(ts, ts)
-      code = sess.exitCode()
-    check code == some(3)
+    waitForExitWithoutReaping(sess.pid)
+    check sess.exitCode() == some(3)
 
   test "sendSignal raises PtyError for an invalid signal number":
     let bin = requireBin("sleep")
