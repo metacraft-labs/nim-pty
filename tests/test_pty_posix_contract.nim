@@ -60,12 +60,14 @@ suite "openPty handles":
     const line = "ping\n"
     check posix.write(s.fileDescriptor, cstring(line), line.len) == line.len
     # Output written on the slave goes through its line discipline (ONLCR
-    # is on by default) before the master reads it.
+    # is on by default) before the master reads it. The kernel may hand the
+    # line to the master in more than one piece, so read up to the newline.
+    var got = ""
     var buf: array[16, char]
-    let n = posix.read(m.fileDescriptor, addr buf[0], buf.len)
-    require n > 0
-    var got = newString(n)
-    copyMem(addr got[0], addr buf[0], n)
+    while '\n' notin got and got.len < 64:
+      let n = posix.read(m.fileDescriptor, addr buf[0], buf.len)
+      require n > 0
+      for i in 0 ..< n: got.add(buf[i])
     check got == "ping\r\n"
 
 suite "spawnPty wires the child to the pty":
@@ -164,9 +166,15 @@ suite "PtySession I/O":
 
   test "write raises PtyError when the master cannot take the data":
     # The child never reads, so a non-blocking master fills up and write(2)
-    # fails with EAGAIN part-way through the payload.
-    var sess = spawnDefault(requireBin("sleep"), ["5"])
+    # fails with EAGAIN part-way through the payload. Raw mode: a canonical
+    # slave may instead drop input past its line limit without blocking the
+    # writer (macOS does), and with echo off the child's exit never waits on
+    # unread output.
+    const ready = "NIM_PTY_RAW_READY"
+    var sess = spawnDefault(requireBin("sh"),
+      ["-c", "stty raw -echo && printf " & ready & " && exec sleep 5"])
     defer: terminate(sess)
+    require readUntil(sess, ready, initDuration(seconds = 5)).contains(ready)
     setNonblock(sess.master)
     let payload = newSeq[byte](1 shl 20)
     expect PtyError:
