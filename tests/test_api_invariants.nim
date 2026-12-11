@@ -127,6 +127,8 @@ suite "L1: API invariants":
         started = getMonoTime()
       # The destructor escalates to SIGKILL after its ~250 ms SIGHUP grace,
       # long before the child's own 30 s sleep would end.
+      # Timing margin: ~0.25 s vs the 10 s bound; safe because only a missing
+      # SIGKILL (a 30 s wait) can come near it.
       check getMonoTime() - started < initDuration(seconds = 10)
       check kill(pid, 0) == -1
       check errno == ESRCH

@@ -131,6 +131,8 @@ suite "PtySession I/O":
     # Each byte arrives 0.3 s after the read for it starts: a 3 s timeout
     # (whole seconds only) and a 999 ms one (sub-second remainder only) must
     # both still be waiting then.
+    # Timing margin: >= 0.7 s per read (0.3 s vs 3 s / 999 ms); safe because
+    # select(2) never returns before its timeout without data.
     var sess = spawnDefault(requireBin("sh"),
       ["-c", "sleep 0.3; printf a; read -r line; sleep 0.3; printf b; exec sleep 5"])
     defer: terminate(sess)

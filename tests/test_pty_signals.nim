@@ -100,6 +100,8 @@ suite "L1: signal delivery":
     # The handler exits 5 within microseconds of SIGTERM (the loop runs a
     # builtin, so the shell checks for traps continuously), far inside the
     # ~250 ms grace period `terminate` gives before SIGKILL.
+    # Timing margin: microseconds vs 250 ms; safe because the handler needs
+    # no I/O or scheduling beyond one trap check in a busy shell.
     let shellBin = requireBin("sh")
     const ready = "NIM_PTY_TERM_TRAPPED_READY"
     var sess = spawnPty(shellBin,
