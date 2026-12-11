@@ -39,3 +39,20 @@
    ...
    fun:NimMainModule
 }
+
+# spawnPty builds the child's argv/envp with allocCStringArray before fork().
+# When the child's chdir or execve fails it calls _exit(127) (the documented
+# status), still running under valgrind, which then reports the child's
+# copies of those arrays as lost, and --error-exitcode=1 turns the 127 into 1.
+# Between fork and _exit the child must not free anything (only
+# async-signal-safe calls are allowed there), so this is not a leak.
+{
+   nim_pty_spawnPty_child_argv_envp_before_exec
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect,possible
+   fun:*alloc
+   ...
+   fun:allocCStringArray*
+   ...
+   fun:spawnPty*
+}
