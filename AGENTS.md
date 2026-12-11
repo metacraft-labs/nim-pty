@@ -50,6 +50,7 @@ src/
   nim_pty/windows.nim        # Windows ConPTY backend (currently a stub; see TODO)
 tests/
   test_pty_spawn_echo.nim    # L1 spec test
+  test_pty_posix_contract.nim # openPty flags, child's tty wiring, read/write contract
   test_pty_signals.nim       # L1 spec test (sendSignal)
   test_pty_no_child_signals.nim # no kill/waitpid by pid <= 0 without a child
   pid_call_recorder.nim      # kill/waitpid interposer for the test above
