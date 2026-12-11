@@ -146,6 +146,8 @@ const posixBackendTestSpecs: seq[PtyTestSpec] = @[
     binary: "build/test-bin/test_pty_spawn_echo"),
   PtyTestSpec(source: "tests/test_pty_signals.nim",
     binary: "build/test-bin/test_pty_signals"),
+  PtyTestSpec(source: "tests/test_pty_no_child_signals.nim",
+    binary: "build/test-bin/test_pty_no_child_signals"),
   PtyTestSpec(source: "tests/test_pty_window_size.nim",
     binary: "build/test-bin/test_pty_window_size"),
   PtyTestSpec(source: "tests/test_no_leaks.nim",
