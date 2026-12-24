@@ -8,6 +8,8 @@ result
 result-*
 test-logs/
 tests/test_*
+# The program `just test-readme` builds from tests/smoke.nim.
+/tests/smoke
 !tests/*.nim
 !tests/*.nims
 !tests/test_helpers
