@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Lint (${{ join(matrix.runner, '-') }})
     strategy:
       fail-fast: false
@@ -48,6 +49,7 @@ jobs:
   # runs as a separate matrix entry so failures show up granularly and
   # parallelism is maximised.
   charter-matrix:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Charter (${{ matrix.mm }}/${{ matrix.mode }}/threads:${{ matrix.threads }}) (${{ join(matrix.runner, '-') }})
     strategy:
       fail-fast: false
@@ -76,6 +78,7 @@ jobs:
   # Sanitizer matrix — Linux only. clang-driven; each sanitizer in its own
   # cell so a single sanitizer regression doesn't mask others.
   sanitizers:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Sanitizer (${{ matrix.kind }})
     # Linux-only (clang sanitizers); mapped to the Linux AMD64 Nix class.
     runs-on: [self-hosted, linux, x64]
@@ -101,6 +104,7 @@ jobs:
 
   # Valgrind — secondary leak verification beyond LSan.
   valgrind:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Valgrind
     # Linux-only (valgrind); mapped to the Linux AMD64 Nix class.
     runs-on: [self-hosted, linux, x64]
@@ -123,7 +127,7 @@ jobs:
   # Heavy-weight 100k-cycle leak budget — only on main, doesn't block PRs.
   test-leaks-heavy:
     name: Heavy leak budgets (100k cycles)
-    if: github.ref == 'refs/heads/dev'
+    if: github.ref == 'refs/heads/dev' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     # Linux-only leak-budget toolchain; mapped to the Linux AMD64 Nix class.
     runs-on: [self-hosted, linux, x64]
     steps:
@@ -144,6 +148,7 @@ jobs:
 
   # nix build of the package.
   nix-build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: nix build (${{ join(matrix.runner, '-') }})
     strategy:
       fail-fast: false
