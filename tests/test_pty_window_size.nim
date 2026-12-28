@@ -9,13 +9,18 @@ import nim_pty
 import test_helpers
 # `initDuration` from std/times is re-exported by nim_pty.
 
+const hangBound = initDuration(seconds = 30)
+  ## A bound against a hang, not a speed requirement: a program's start falls
+  ## inside it (three of them in the last case), and under a recorder or on a
+  ## loaded host each can take seconds.
+
 suite "L1: window size round trip":
 
   test "stty size reports configured dimensions":
     let bin = requireBin("stty")
     var sess = spawnPty(bin, ["size"], inheritedEnv(),
       SpawnOptions(cols: 100, rows: 40))
-    let output = readAllAvailable(sess, initDuration(seconds = 5))
+    let output = readAllAvailable(sess, hangBound)
     let exit = waitExitCode(sess)
     check exit == 0
     var clean = output
@@ -30,7 +35,7 @@ suite "L1: window size round trip":
     let bin = requireBin("stty")
     var sess = spawnPty(bin, ["size"], inheritedEnv(),
       SpawnOptions(cols: 80, rows: 24))
-    let output = readAllAvailable(sess, initDuration(seconds = 5))
+    let output = readAllAvailable(sess, hangBound)
     discard waitExitCode(sess)
     var clean = output
     clean.removeSuffix({'\r', '\n', ' '})
@@ -41,7 +46,7 @@ suite "L1: window size round trip":
     # No mock: a real shell/stty and actual PTY stdin establish ordering.
     # Disable real terminal echo so only the two exact geometry lines appear.
     let shellBin = requireBin("sh")
-    let deadline = getMonoTime() + initDuration(seconds = 2)
+    let deadline = getMonoTime() + hangBound
     var sess = spawnPty(shellBin,
       ["-c", "stty -echo; stty size; IFS= read -r marker; [ \"$marker\" = resized ] || exit 7; exec stty size"],
       inheritedEnv(), SpawnOptions(cols: 80, rows: 24))
@@ -49,7 +54,7 @@ suite "L1: window size round trip":
       var pending = ""
       proc nextLine(): string =
         while '\n' notin pending:
-          doAssert getMonoTime() < deadline, "PTY resize transaction exceeded its original two-second budget"
+          doAssert getMonoTime() < deadline, "PTY resize transaction exceeded its 30-second bound"
           let remaining = deadline - getMonoTime()
           let slice = min(remaining, initDuration(milliseconds = 50))
           let chunk = readBytes(sess, 4096, slice)
