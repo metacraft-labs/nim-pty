@@ -56,8 +56,9 @@ type
     code*: int
 
   SpawnOptions* = object
-    cols*: int
-    rows*: int
+    ## Same fields and defaults as the POSIX `SpawnOptions`.
+    cols*: int = 80
+    rows*: int = 24
     cwd*: string
 
 proc `=copy`*(dest: var PtyHandle; src: PtyHandle) {.error.}

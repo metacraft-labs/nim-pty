@@ -199,14 +199,20 @@ proc setNonblock*(h: var PtyHandle) =
   if cFcntl(h.fd, F_SETFL, flags or O_NONBLOCK) == -1:
     raiseOSError("fcntl(F_SETFL, O_NONBLOCK)")
 
-proc setWindowSize*(h: var PtyHandle; cols, rows: int) =
-  ## TIOCSWINSZ on the master sends SIGWINCH to the foreground process group
-  ## of the slave. Both `cols` and `rows` must fit in `cushort` (the kernel
-  ## structure is 16-bit per dimension); validate and translate.
+proc checkWindowSizeRange(cols, rows: int) =
+  ## `struct winsize` stores each dimension in a `cushort`. `setWindowSize`
+  ## and `spawnPty` share this check so a refused size raises the same
+  ## `PtyError` from either call.
   if cols < 0 or cols > int(high(cushort)):
     raise newException(PtyError, "cols out of range: " & $cols)
   if rows < 0 or rows > int(high(cushort)):
     raise newException(PtyError, "rows out of range: " & $rows)
+
+proc setWindowSize*(h: var PtyHandle; cols, rows: int) =
+  ## TIOCSWINSZ on the master sends SIGWINCH to the foreground process group
+  ## of the slave. Both `cols` and `rows` must fit in `cushort` (the kernel
+  ## structure is 16-bit per dimension); validate and translate.
+  checkWindowSizeRange(cols, rows)
   var ws = WinsizeC(
     ws_row: cushort(rows),
     ws_col: cushort(cols),
@@ -285,8 +291,12 @@ type
   SpawnOptions* = object
     ## Optional spawn-time configuration. Defaults are sensible for "run a
     ## program inside a fresh pty and capture its output".
-    cols*: int
-    rows*: int
+    ##
+    ## An omitted `cols` or `rows` is 80 or 24. `spawnPty` treats an explicit
+    ## 0 the same way: a field left at its integer zero is indistinguishable
+    ## from an omitted field.
+    cols*: int = 80
+    rows*: int = 24
     cwd*: string  ## Empty string means "inherit parent CWD".
 
 proc `=copy`*(dest: var PtySession; src: PtySession) {.error.}
@@ -415,11 +425,20 @@ proc spawnPty*(cmd: string;
   ## `env` is passed as an `openArray[(string, string)]` so callers don't
   ## need to allocate a `Table`. The child sees ONLY these variables — if
   ## you want to inherit the parent environment, pass `os.envPairs()`.
+  ##
+  ## `cols` or `rows` of 0 means 80 or 24. A negative dimension, or one
+  ## larger than `high(cushort)`, is refused with the `PtyError` of
+  ## `setWindowSize` before a pty is opened or a child is started.
+  let cols = if opts.cols == 0: 80 else: opts.cols
+  let rows = if opts.rows == 0: 24 else: opts.rows
+  checkWindowSizeRange(cols, rows)
   var pair = openPty()
   # Set geometry before the child can execute and inspect its terminal.
-  # Initial window size.
+  # Initial window size. The kernel ioctl stays best-effort: a valid size
+  # that the system still refuses is ignored, as the comment below says,
+  # because many child programs never read the geometry.
   try:
-    setWindowSize(pair.master, opts.cols, opts.rows)
+    setWindowSize(pair.master, cols, rows)
   except CatchableError:
     # Window size is best-effort; many child programs don't care.
     discard
